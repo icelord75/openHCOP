@@ -281,6 +281,28 @@ int main(int argc, char **argv)
         static const int t11[] = {1, 3, 4, 1, 1, 3, 4, 2};
         check_order("T11 late CYP noise: one wrong spark, real CYP re-syncs", t11, 8);
 
+        /* T12: P13 timing. CYP1 comes 1 ms into the cylinder 1 dwell (6000 rpm).
+         * That dwell is cylinder 1, so the following dwells must be 3, 4, 2 again. */
+        if (verbose) printf("--- T12\n");
+        reset_log();
+        cyp_pulse(0.3);
+        phase = 0;
+        for (int i = 0; i < 12; i++) {
+                ign(0);
+                if (phase == 0) {
+                        run_ms(1.0);
+                        cyp_pulse(0.3);
+                        run_ms(1.4);
+                } else {
+                        run_ms(3.0);
+                }
+                ign(1);
+                phase = (phase + 1) % 4;
+                run_ms(2.0);
+        }
+        static const int t12[] = {1, 3, 4, 2, 1, 3, 4, 2, 1, 3, 4, 2};
+        check_order("T12 P13 timing: CYP1 inside cyl1 dwell (6000 rpm)", t12, 12);
+
         printf("\n%s: %d failure(s)\n", failures ? "FAILED" : "ALL PASSED", failures);
         return failures ? 1 : 0;
 }

@@ -66,6 +66,7 @@
 // STATE (changed only inside ISRs)
 static volatile uint8_t NEXT_CYL = 0; // coil for the next dwell: 0 = not synced, 1..4 = firing order position
 static volatile uint8_t DWELL_ACTIVE = 0;
+static volatile uint8_t DWELL_POS = 0;       // position 1..4 of the running dwell
 static volatile uint8_t PREV_PINA = 0;
 static volatile uint16_t CYP_PERIOD = 0;     // last CYP1 period in Timer1 ticks, 0 = unknown
 static volatile uint8_t CYP_TIMER_VALID = 0; // Timer1 has not overflowed since the last accepted CYP1
@@ -248,6 +249,10 @@ static void Pcint0_Tail(uint8_t pins, uint8_t changed)
         // CYP1 falling edge = cylinder 1 is next (unless filtered out as noise)
         if ((changed & _BV(CYP1)) && !(pins & _BV(CYP1)))
         {
+                // On P13 CYP1 can arrive after the cylinder 1 dwell has already
+                // started (the dwell is longer than the time from CYP1 to TDC).
+                // Then that running dwell is cylinder 1 and the next one is 2.
+                uint8_t cyl1_dwell = DWELL_ACTIVE && (DWELL_POS == 1);
                 // If the overflow flag is already pending, the elapsed counter
                 // cannot be trusted even if the timer overflow ISR has not run
                 // and cleared CYP_TIMER_VALID yet.
@@ -260,6 +265,8 @@ static void Pcint0_Tail(uint8_t pins, uint8_t changed)
                 uint8_t next = NEXT_CYL;
                 uint8_t valid = CYP_TIMER_VALID;
                 uint16_t period = CYP_PERIOD;
+                // Pulse expected at cylinder 1: before its dwell, or during it
+                uint8_t expected = (next == 1) || (next == 2 && cyl1_dwell);
                 // period / 8 * 3 without multiplication: a __mulhi3 call here
                 // would make the ISR save every call-clobbered register
                 uint16_t eighth = period >> 3;
@@ -268,12 +275,12 @@ static void Pcint0_Tail(uint8_t pins, uint8_t changed)
                 {
                         // Trust the measured period only if the counter agreed
                         // and the pulse is not suspiciously late
-                        CYP_PERIOD = (next == 1 && valid && (period == 0 || elapsed / 2 <= period)) ? elapsed : 0;
+                        CYP_PERIOD = (expected && valid && (period == 0 || elapsed / 2 <= period)) ? elapsed : 0;
                         TCNT1 = 0;
                         TIFR1 = _BV(TOV1);
                         TIMSK1 = _BV(TOIE1); // blink off, overflow watch on
                         CYP_TIMER_VALID = 1;
-                        NEXT_CYL = 1;
+                        NEXT_CYL = (next == 2 && cyl1_dwell) ? 2 : 1;
                         Led_Toggle();
                 }
         }
@@ -287,6 +294,7 @@ static void Pcint0_Tail(uint8_t pins, uint8_t changed)
                         Ignite_ON(pos);
                         PORTA |= _BV(TACHO); // ON TACH
                         DWELL_ACTIVE = 1;
+                        DWELL_POS = pos;
                         Dwell_Timer_Start();
                         // Advance; if CYP1 is lost keep going 1-3-4-2,
                         // next CYP1 re-syncs anyway
