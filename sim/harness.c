@@ -74,7 +74,8 @@ static void run_ms(double ms)
 
 static void ign(int level) { ign_edge_ms = now_ms(); avr_raise_irq(in_ign, level); }
 static void cyp(int level) { avr_raise_irq(in_cyp, level); }
-static void reset_log(void) { norder = 0; led_toggles = 0; }
+static int truth[64], ntruth = 0; /* true cylinder of every ignition event (engine models) */
+static void reset_log(void) { norder = 0; led_toggles = 0; ntruth = 0; }
 
 /* one ignition event: IGN low (dwell) then high (spark) */
 static void spark(double dwell_ms, double rest_ms) { ign(0); run_ms(dwell_ms); ign(1); run_ms(rest_ms); }
@@ -86,9 +87,17 @@ static void cyp_pulse(double low_ms) { cyp(0); run_ms(low_ms); cyp(1); run_ms(lo
  * preceding rest time. `phase` is the true position in the firing order.
  */
 static int phase = 0;
+static const int firing[4] = {1, 3, 4, 2};
+static void log_truth(void)
+{
+        if (ntruth < 64)
+                truth[ntruth++] = firing[phase];
+}
+
 static void engine(int n, double dwell_ms, double rest_ms, int with_cyp)
 {
         for (int i = 0; i < n; i++) {
+                log_truth();
                 ign(0);
                 run_ms(dwell_ms);
                 ign(1);
@@ -99,6 +108,28 @@ static void engine(int n, double dwell_ms, double rest_ms, int with_cyp)
                 } else {
                         run_ms(rest_ms);
                 }
+        }
+}
+
+/*
+ * Engine model at 6000 rpm with P13 timing: the ECU starts the dwell earlier
+ * than CYP1 comes, so the CYP1 pulse falls 1 ms INTO the dwell of cylinder 1.
+ */
+static void engine_hi(int n)
+{
+        for (int i = 0; i < n; i++) {
+                log_truth();
+                ign(0);
+                if (phase == 0) {
+                        run_ms(1.0);
+                        cyp_pulse(0.3);
+                        run_ms(1.4);
+                } else {
+                        run_ms(3.0);
+                }
+                ign(1);
+                phase = (phase + 1) % 4;
+                run_ms(2.0);
         }
 }
 
@@ -119,6 +150,22 @@ static void check_order(const char *name, const int *exp, int n)
                 pos += snprintf(buf + pos, sizeof buf - pos, " %d", order[i]);
         for (int i = 0; ok && i < n; i++)
                 ok = (order[i] == exp[i]);
+        check(name, ok, ok ? NULL : buf);
+}
+
+/*
+ * Sparks order[from_spark..] must be the true cylinders truth[from_event..]
+ * (and there must be exactly that many sparks).
+ */
+static void check_truth(const char *name, int from_spark, int from_event)
+{
+        char buf[256];
+        int ok = (norder - from_spark == ntruth - from_event) && norder > from_spark;
+        int pos = snprintf(buf, sizeof buf, "got:");
+        for (int i = 0; i < norder && pos < (int)sizeof buf - 4; i++)
+                pos += snprintf(buf + pos, sizeof buf - pos, " %d", order[i]);
+        for (int i = 0; ok && from_spark + i < norder; i++)
+                ok = (order[from_spark + i] == truth[from_event + i]);
         check(name, ok, ok ? NULL : buf);
 }
 
@@ -201,19 +248,14 @@ int main(int argc, char **argv)
         engine(4, 3, 7, 1);
         check_order("T4 CYP lost 2 cycles: order continues", seq, 12);
 
-        /* T5: CYP1 edge inside the dwell of the last cylinder */
+        /* T5: rpm goes up and down: CYP1 moves from the pause into the cyl1 dwell and back */
         if (verbose) printf("--- T5\n");
-        reset_log();
-        engine(3, 3, 7, 1);
-        ign(0);
-        run_ms(1);
-        cyp_pulse(0.3);
-        run_ms(1.4);
-        ign(1);
-        run_ms(7);
-        phase = 0;
         engine(4, 3, 7, 1);
-        check_order("T5 CYP during dwell: next coil is cyl1", seq, 8);
+        reset_log();
+        engine(7, 3, 7, 1);  /* CYP1 before the dwell */
+        engine_hi(9);        /* CYP1 inside the dwell */
+        engine(8, 3, 7, 1);  /* and before it again */
+        check_truth("T5 CYP moves into the cyl1 dwell and back: order holds", 0, 0);
 
         /* T6 */
         if (verbose) printf("--- T6\n");
@@ -281,27 +323,48 @@ int main(int argc, char **argv)
         static const int t11[] = {1, 3, 4, 1, 1, 3, 4, 2};
         check_order("T11 late CYP noise: one wrong spark, real CYP re-syncs", t11, 8);
 
-        /* T12: P13 timing. CYP1 comes 1 ms into the cylinder 1 dwell (6000 rpm).
-         * That dwell is cylinder 1, so the following dwells must be 3, 4, 2 again. */
+        /* T12: P13 timing, steady 6000 rpm: CYP1 always inside the cyl1 dwell */
         if (verbose) printf("--- T12\n");
-        reset_log();
+        run_ms(7);
         cyp_pulse(0.3);
+        run_ms(1);
         phase = 0;
-        for (int i = 0; i < 12; i++) {
-                ign(0);
-                if (phase == 0) {
-                        run_ms(1.0);
-                        cyp_pulse(0.3);
-                        run_ms(1.4);
-                } else {
-                        run_ms(3.0);
-                }
-                ign(1);
-                phase = (phase + 1) % 4;
-                run_ms(2.0);
+        reset_log();
+        engine_hi(12);
+        check_truth("T12 P13 timing: CYP1 inside cyl1 dwell (6000 rpm)", 0, 0);
+
+        /* T13: same, the ECU skips one ignition event: two sparks go wrong
+         * (until the next CYP1), then the order is right again */
+        if (verbose) printf("--- T13\n");
+        reset_log();
+        engine_hi(6);
+        run_ms(5);
+        phase = (phase + 1) % 4; /* event without IGN */
+        engine_hi(10);
+        {
+                int first_ok = 1;
+                for (int i = 0; i < 6; i++)
+                        first_ok &= (order[i] == truth[i]);
+                check("T13 one IGN event lost at 6000 rpm: order right before", first_ok, NULL);
         }
-        static const int t12[] = {1, 3, 4, 2, 1, 3, 4, 2, 1, 3, 4, 2};
-        check_order("T12 P13 timing: CYP1 inside cyl1 dwell (6000 rpm)", t12, 12);
+        check_truth("T13 ... and right again after the next CYP1", 8, 8);
+
+        /* T14: MCU reset while the engine runs at 6000 rpm: no sparks until
+         * CYP1, then the right order from the first spark */
+        if (verbose) printf("--- T14\n");
+        /* simavr drops the pin levels on reset and an IRQ with an unchanged
+         * value is not delivered: set the inputs to 1 again by real edges */
+        cyp(0);
+        ign(0);
+        avr_reset(avr);
+        run_ms(1);
+        cyp(1);
+        ign(1);
+        run_ms(10);
+        phase = 1;
+        reset_log();
+        engine_hi(12);
+        check_truth("T14 reset at 6000 rpm: first spark after CYP1 is right", 0, 4);
 
         printf("\n%s: %d failure(s)\n", failures ? "FAILED" : "ALL PASSED", failures);
         return failures ? 1 : 0;

@@ -66,7 +66,7 @@
 // STATE (changed only inside ISRs)
 static volatile uint8_t NEXT_CYL = 0; // coil for the next dwell: 0 = not synced, 1..4 = firing order position
 static volatile uint8_t DWELL_ACTIVE = 0;
-static volatile uint8_t DWELL_POS = 0;       // position 1..4 of the running dwell
+static volatile uint8_t DWELL_POS = 0;       // position 1..4 of the last started dwell
 static volatile uint8_t PREV_PINA = 0;
 static volatile uint16_t CYP_PERIOD = 0;     // last CYP1 period in Timer1 ticks, 0 = unknown
 static volatile uint8_t CYP_TIMER_VALID = 0; // Timer1 has not overflowed since the last accepted CYP1
@@ -246,13 +246,20 @@ static void Pcint0_Tail(uint8_t pins, uint8_t changed)
                 }
         }
 
-        // CYP1 falling edge = cylinder 1 is next (unless filtered out as noise)
+        // CYP1 falling edge = the next spark is cylinder 1 (unless filtered out
+        // as noise).
         if ((changed & _BV(CYP1)) && !(pins & _BV(CYP1)))
         {
-                // On P13 CYP1 can arrive after the cylinder 1 dwell has already
-                // started (the dwell is longer than the time from CYP1 to TDC).
-                // Then that running dwell is cylinder 1 and the next one is 2.
-                uint8_t cyl1_dwell = DWELL_ACTIVE && (DWELL_POS == 1);
+                // CYP1 comes ~90..120 deg before TDC of cylinder 1. At low rpm
+                // that is before the ECU starts the dwell (IGN still high) and
+                // the next dwell is cylinder 1. At higher rpm (P13: above
+                // ~2000 rpm) the ECU is already charging (IGN low): that dwell
+                // is cylinder 1, whatever we took it for, and the next one is
+                // position 2. Look at the IGN input itself, not at our own
+                // state, so the order also recovers when it was wrong or when
+                // we were not synced at all. An IGN edge in this very snapshot
+                // is handled below and does not count as "already low".
+                uint8_t ign_low = !(pins & _BV(IGN)) && !(changed & _BV(IGN));
                 // If the overflow flag is already pending, the elapsed counter
                 // cannot be trusted even if the timer overflow ISR has not run
                 // and cleared CYP_TIMER_VALID yet.
@@ -265,8 +272,8 @@ static void Pcint0_Tail(uint8_t pins, uint8_t changed)
                 uint8_t next = NEXT_CYL;
                 uint8_t valid = CYP_TIMER_VALID;
                 uint16_t period = CYP_PERIOD;
-                // Pulse expected at cylinder 1: before its dwell, or during it
-                uint8_t expected = (next == 1) || (next == 2 && cyl1_dwell);
+                // Did our own count agree with this pulse?
+                uint8_t expected = ign_low ? (next == 2 && DWELL_POS == 1) : (next == 1);
                 // period / 8 * 3 without multiplication: a __mulhi3 call here
                 // would make the ISR save every call-clobbered register
                 uint16_t eighth = period >> 3;
@@ -280,7 +287,7 @@ static void Pcint0_Tail(uint8_t pins, uint8_t changed)
                         TIFR1 = _BV(TOV1);
                         TIMSK1 = _BV(TOIE1); // blink off, overflow watch on
                         CYP_TIMER_VALID = 1;
-                        NEXT_CYL = (next == 2 && cyl1_dwell) ? 2 : 1;
+                        NEXT_CYL = ign_low ? 2 : 1;
                         Led_Toggle();
                 }
         }
