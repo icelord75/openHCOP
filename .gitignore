@@ -14,10 +14,6 @@ src/*.o
 src/*.elf
 src/*.hex
 
-# Eagle backups
-*.?#?
-*.job
-
 # KiCad: local view state, caches, backups, lock files
 *.kicad_prl
 fp-info-cache

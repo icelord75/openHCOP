@@ -130,6 +130,56 @@
 		(layer "F.Fab")
 		(uuid "d1166974-64ce-4e01-a118-5298676b2e8f")
 	)
+	(fp_line
+		(start -4.75 -2.25)
+		(end 1.7 -2.25)
+		(stroke
+			(width 0.15)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "c70e458e-5b75-43d2-8a51-260c8e00449c")
+	)
+	(fp_line
+		(start -4.75 2.25)
+		(end 1.7 2.25)
+		(stroke
+			(width 0.15)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "546e7a03-a19f-4f16-9c9f-04d47e849e18")
+	)
+	(fp_line
+		(start -4.75 -2.25)
+		(end -4.75 2.25)
+		(stroke
+			(width 0.15)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "c7a038d8-94be-45b3-ba15-fc2c5e5c2c9a")
+	)
+	(fp_line
+		(start -5.85 0.0)
+		(end -5.05 0.0)
+		(stroke
+			(width 0.15)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "888a4344-1150-43e3-b829-6a642c303f7a")
+	)
+	(fp_line
+		(start -5.45 -0.4)
+		(end -5.45 0.4)
+		(stroke
+			(width 0.15)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "7faaaa9f-d6f5-4a88-baf8-1c674ca0e217")
+	)
 	(pad "+" smd rect
 		(at -3.15 0)
 		(size 2.4 2.8)

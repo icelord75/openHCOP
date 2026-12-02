@@ -6863,6 +6863,56 @@
 		(sheetname "/")
 		(sheetfile "openHCOP-internal.kicad_sch")
 		(fp_line
+			(start -5.85 0)
+			(end -5.05 0)
+			(stroke
+				(width 0.15)
+				(type solid)
+			)
+			(layer "F.SilkS")
+			(uuid "a6af1896-bb13-4a0c-adaf-4c600c462b39")
+		)
+		(fp_line
+			(start -5.45 -0.4)
+			(end -5.45 0.4)
+			(stroke
+				(width 0.15)
+				(type solid)
+			)
+			(layer "F.SilkS")
+			(uuid "a8cd7133-8e9e-40fd-91fd-3eeed4eff835")
+		)
+		(fp_line
+			(start -4.75 -2.25)
+			(end -4.75 2.25)
+			(stroke
+				(width 0.15)
+				(type solid)
+			)
+			(layer "F.SilkS")
+			(uuid "7ad79805-4ba7-495b-840b-a3305ebf720d")
+		)
+		(fp_line
+			(start -4.75 -2.25)
+			(end 1.7 -2.25)
+			(stroke
+				(width 0.15)
+				(type solid)
+			)
+			(layer "F.SilkS")
+			(uuid "8a09fbd3-3de6-46d1-a1de-bd61620f2d81")
+		)
+		(fp_line
+			(start -4.75 2.25)
+			(end 1.7 2.25)
+			(stroke
+				(width 0.15)
+				(type solid)
+			)
+			(layer "F.SilkS")
+			(uuid "88772d7b-ca89-4400-b4a3-1622bce00315")
+		)
+		(fp_line
 			(start -3.5 -2.1)
 			(end 3.5 -2.1)
 			(stroke
@@ -9376,6 +9426,56 @@
 		(path "/2e1bbbd7-1481-4d01-9de1-98eaa652399a")
 		(sheetname "/")
 		(sheetfile "openHCOP-internal.kicad_sch")
+		(fp_line
+			(start -4.75 2.25)
+			(end 1.7 2.25)
+			(stroke
+				(width 0.15)
+				(type solid)
+			)
+			(layer "F.SilkS")
+			(uuid "275bdcc6-f022-4b14-9e17-9ca9cd758b63")
+		)
+		(fp_line
+			(start -4.75 -2.25)
+			(end 1.7 -2.25)
+			(stroke
+				(width 0.15)
+				(type solid)
+			)
+			(layer "F.SilkS")
+			(uuid "2f8241d2-6ee9-47e1-b370-d7883ffce6ce")
+		)
+		(fp_line
+			(start -4.75 -2.25)
+			(end -4.75 2.25)
+			(stroke
+				(width 0.15)
+				(type solid)
+			)
+			(layer "F.SilkS")
+			(uuid "b02d32f0-9cc9-4d66-b014-bf9b8cf63a7b")
+		)
+		(fp_line
+			(start -5.45 -0.4)
+			(end -5.45 0.4)
+			(stroke
+				(width 0.15)
+				(type solid)
+			)
+			(layer "F.SilkS")
+			(uuid "8557012a-d242-4e22-9b5b-ac6a5fa5f7e2")
+		)
+		(fp_line
+			(start -5.85 0)
+			(end -5.05 0)
+			(stroke
+				(width 0.15)
+				(type solid)
+			)
+			(layer "F.SilkS")
+			(uuid "58a10197-f690-4dbb-a17b-e652d82bcde8")
+		)
 		(fp_line
 			(start 3.5 2.1)
 			(end -3.5 2.1)

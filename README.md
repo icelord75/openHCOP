@@ -25,9 +25,10 @@ Without PlatformIO: `cd src && make && make install` (needs avr-gcc and avrdude)
 
 ## Schematics and boards
 
-Two board versions: `schematics/Internal` and `schematics/Bolt-On`.
-Each has the original Eagle files (`.sch`, `.brd`) and a KiCad 9 project converted from them
-(`openHCOP-internal/`, `openHCOP-bolt-on/`).
+Two board versions, KiCad 9 projects (converted from the original Eagle design):
+`schematics/Internal/` and `schematics/Bolt-On/`.
+
+Bolt-On harness wiring (which wires to cut and where to tap): [docs/bolt-on-wiring.md](docs/bolt-on-wiring.md).
 
 ## Tests
 
