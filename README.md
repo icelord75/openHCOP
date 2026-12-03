@@ -1,43 +1,178 @@
 # openHCOP
 
-Coil-on-plug controller for HONDA H- F- D- B-series OBD1 Engines.
+Coil-on-plug (COP) controller for Honda H-, F-, D- and B-series OBD1 engines.
 
-Piggyback ignition controller, for replace distributor internals: igniter unit, ignition coil, distributor cap and coil wires with Coil-on-plug.
+openHCOP is a piggyback ignition controller. It replaces the ignition parts in
+the distributor (igniter unit, ignition coil, cap, rotor and plug wires) with
+four coil-on-plug coils, one per cylinder. The ECU keeps full control of
+ignition timing and dwell: openHCOP only routes each ECU ignition pulse to the
+coil of the right cylinder.
 
-Direct connection to CYL angle sensor - Orange(signal) and White(ground) wires (OBD1 distributers),
-Solder directly to sensor wires, do not cut and/or twist over wires!
-
-Support positive triggering 3-wire Coil-On-Plugs.
+- Works with the stock OBD1 ECU, no ECU changes needed.
+- Positive-triggered 3-wire COP coils with a built-in igniter
+  (for example Honda K-series 30520-PNA-007, see [images/img.jpg](images/img.jpg)).
+- Firing order 1-3-4-2.
+- Tach output for the tachometer (and the A/T and cruise control units, which
+  use the same signal).
 
 ## Proof of work
 
 [![Proof of Work](https://img.youtube.com/vi/j7przlhhsT8/0.jpg)](https://www.youtube.com/watch?v=j7przlhhsT8)
 
+![Installation](images/install.jpg)
+
+## How it works
+
+The controller needs two signals:
+
+| Signal | From | Meaning |
+|---|---|---|
+| IGN | ECU ignition output (YEL/GRN, the wire that drives the igniter) | low = charge the coil (dwell), rising edge = spark |
+| CYP | CYL sensor in the distributor (ORN = signal, WHT = ground) | one pulse per camshaft revolution, marks cylinder 1 |
+
+1. After power-up the coils stay off and the LED blinks every 0.5 s until the
+   first CYP pulse comes.
+2. The CYP pulse tells that the next spark is cylinder 1. Every falling edge
+   of IGN starts the dwell on the next coil in the firing order, the rising edge
+   switches the coil off and fires it. The LED then toggles on every CYP pulse.
+3. The order is checked on every CYP pulse. If the ECU is already charging
+   when CYP comes (on a P13 ECU this happens above ~2000 rpm), that charge is
+   cylinder 1. So the order also recovers at speed, after a lost IGN pulse or
+   after a controller reset.
+
+Safety and noise handling in the firmware:
+
+- dwell is cut after 20 ms if IGN stays low (stuck ECU line);
+- a CYP pulse sooner than 3/8 of the last CYP period is ignored as noise;
+- watchdog 30 ms;
+- spark latency (IGN rising edge to coil off) about 2.5 µs.
+
+The CYL sensor wires are shared with the ECU: solder to them, do not cut or
+twist over them.
+
+## Hardware
+
+Both boards use an ATtiny44A (internal 8 MHz RC oscillator), a 78L05 regulator,
+a transistor input stage for the CYL sensor and a transistor tach output.
+Protection:
+
+- each coil output: 100 Ω series resistor, 10 kΩ pull-down (coils stay off
+  while the MCU is in reset) and 6.2 V clamp zener;
+- supply: SS14 reverse polarity diode and SMBJ18A TVS on the logic supply
+  (coil current does not flow through the diode), 100 µH filter choke;
+- IGN input: 30 kΩ pull-up to +12 V (it replaces the pull-up of the removed
+  igniter), 30 kΩ series resistor and 4.7 V zener.
+
+Both boards have the same schematic; they differ only in the board outline
+and how they connect. The design files are KiCad 9 projects (converted from
+the original Eagle design).
+
+### Internal (`schematics/Internal/`)
+
+Board 80 × 50 mm, mounts in place of the distributor internals. Solder pads:
+
+| Pad | Signal |
+|---|---|
+| +12 | +12 V from the ignition switch (BLK/YEL) |
+| +COILS, -COILS | supply for the coils (+12 V, ground) |
+| 1, 2, 3, 4 | coil trigger outputs, cylinders 1 to 4 |
+| IGN | ignition signal from the ECU (YEL/GRN) |
+| TACH | tach output (BLU), open collector with 10 kΩ pull-up |
+| C1<, C1> | CYL sensor signal (ORN), both pads are connected together |
+| C1GND | CYL sensor ground (WHT) |
+
+### Bolt-On (`schematics/Bolt-On/`)
+
+Board 46 × 50 mm, mounts outside the distributor and connects through a 2×9
+connector. Some parts are on the bottom side. The harness cuts three wires to
+the distributor (+12, tach and IGN) and taps the CYL sensor:
+see [docs/bolt-on-wiring.md](docs/bolt-on-wiring.md) for the wire colors, the
+wires to cut and the connector pinout.
+
+### Distributor plugs
+
+Wire colors of the distributor plug for OBD0, OBD1 and OBD2:
+
+![Distributor plugs](images/distchart.jpg)
+
+### MCU pins
+
+| ATtiny44 pin | Function |
+|---|---|
+| PA0 | CYP input (CYL sensor, inverted by the input transistor) |
+| PA1 | tach output (high during dwell) |
+| PA2 | IGN input |
+| PA3 | LED |
+| PA4–PA6, RESET | ISP programming header J1 |
+| PB0, PB1, PB2, PA7 | coils of cylinders 1, 2, 3, 4 (high = charge) |
+
 ## Build and flash
 
-Firmware is for ATtiny44 (internal 8 MHz RC oscillator), built with [PlatformIO](https://platformio.org/):
+The firmware is [src/main.c](src/main.c), built with [PlatformIO](https://platformio.org/):
 
     pio run                 # build
     pio run -t fuses        # write fuses (lfuse 0x52, hfuse 0xDD, efuse 0xFF), once
     pio run -t upload       # flash (USBtiny programmer by default, see platformio.ini)
 
-Without PlatformIO: `cd src && make && make install` (needs avr-gcc and avrdude).
+Without PlatformIO (needs avr-gcc and avrdude):
 
-## Schematics and boards
+    cd src
+    make                    # build main.hex
+    make flash              # flash
+    make fuse               # write fuses
+    make install            # flash and write fuses
 
-Two board versions, KiCad 9 projects (converted from the original Eagle design):
-`schematics/Internal/` and `schematics/Bolt-On/`.
-
-Bolt-On harness wiring (which wires to cut and where to tap): [docs/bolt-on-wiring.md](docs/bolt-on-wiring.md).
+The lfuse 0x52 keeps CKDIV8 programmed; the firmware switches the clock to the
+full 8 MHz itself.
 
 ## Tests
 
-Simulation tests of the firmware (simavr) are in [sim/](sim/README.md): `cd sim && make`.
+The firmware is tested in a simulator ([simavr](https://github.com/buserror/simavr)):
+the test bench feeds IGN and CYP signals like an engine at different speeds and
+checks the coil outputs, the firing order, dwell, latency and recovery from
+noise and lost pulses. See [sim/README.md](sim/README.md).
 
-## Order board
+    sudo apt install gcc-avr avr-libc simavr libsimavr-dev
+    cd sim && make
 
-Order from [OSHPark](https://oshpark.com/shared_projects/Hhu0kevI)
+If avr-gcc is only installed by PlatformIO, pass it explicitly:
+`make -C sim AVRCC=~/.platformio/packages/toolchain-atmelavr/bin/avr-gcc`.
+
+## Manufacturing
+
+Gerber and drill files are made from the KiCad boards, for example:
+
+    cd schematics/Internal
+    kicad-cli pcb export gerbers --subtract-soldermask -o gerber/ openHCOP-internal.kicad_pcb
+    kicad-cli pcb export drill -o gerber/ openHCOP-internal.kicad_pcb
+
+The [OSHPark shared project](https://oshpark.com/shared_projects/Hhu0kevI) is
+the original Eagle revision, without the output and supply protection added
+later.
+
+## Project files
+
+| Path | Contents |
+|---|---|
+| `src/` | firmware and its Makefile |
+| `sim/` | simulation test bench |
+| `schematics/Internal/`, `schematics/Bolt-On/` | KiCad 9 projects: schematic, board, footprint and symbol libraries |
+| `docs/bolt-on-wiring.md` | Bolt-On harness wiring and connector pinout |
+| `docs/openHCOP.pdf` | original presentation: schematic, parts list, wiring (original revision, before the protection rework) |
+| `images/` | installation photo, distributor plug chart, coil drawing; `board.png` and `shematics.png` show the original revision |
+
+## Known limitations
+
+- The current firmware sync logic and the output and supply protection are
+  verified in simulation and DRC only, not yet on a car.
+- The dwell safety cut (20 ms) can end the dwell before the ECU spark at
+  cranking speed if the ECU charges the coil longer than that (P13 at
+  200–300 rpm: about 30–40 ms by its tables). The spark then comes early.
+- The CYP input threshold is about 1.7 V. At cranking the CYL sensor pulse may
+  be weaker, then sync happens only once the engine turns faster.
+- The tach output drives the tachometer, the A/T and the cruise control units
+  through a 10 kΩ pull-up; check that all of them work.
 
 ## License
 
-**openHCOP** is available under GPL License.
+**openHCOP** is available under the [GNU GPL v3](LICENCE.md).

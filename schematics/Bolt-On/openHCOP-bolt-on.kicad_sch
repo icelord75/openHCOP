@@ -5020,7 +5020,7 @@
 				(justify left bottom)
 			)
 		)
-		(property "Value" "10K"
+		(property "Value" "30K"
 			(at 130.81 131.318 0)
 			(effects
 				(font
@@ -10618,6 +10618,105 @@
 		)
 		(uuid "3c974a12-39fc-45eb-9f55-720d56f4907a")
 	)
+	(junction
+		(at 121.92 134.62)
+		(diameter 0)
+		(color 0 0 0 0)
+		(uuid "b88c2ef7-e3d9-4563-b296-4fcd42d5cc62")
+	)
+
+	(wire
+		(pts
+			(xy 121.92 144.78) (xy 121.92 149.86)
+		)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(uuid "fc499157-1bac-4254-b153-a8446b9c70f3")
+	)
+
+	(label "+12"
+		(at 121.92 149.86 0)
+		(effects
+			(font
+				(size 1.2446 1.2446)
+			)
+			(justify left bottom)
+		)
+		(uuid "7e2ae99e-9b88-44ac-ab07-d2538927087b")
+	)
+
+	(symbol
+		(lib_id "openHCOP-bolt-on-eagle-import:R-EU_R0805")
+		(at 121.92 139.7 270)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "dade8e25-e0dd-4399-9f3a-544970a1be9e")
+		(property "Reference" "R8"
+			(at 123.19 139.065 90)
+			(effects
+				(font
+					(size 1.778 1.5113)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Value" "30K"
+			(at 123.19 141.605 90)
+			(effects
+				(font
+					(size 1.778 1.5113)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Footprint" "openHCOP-bolt-on:R0805"
+			(at 121.92 139.7 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Datasheet" ""
+			(at 121.92 139.7 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Description" ""
+			(at 121.92 139.7 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(pin "1"
+			(uuid "5e2be1f1-9981-4dbc-9676-f3d58ac60fd5")
+		)
+		(pin "2"
+			(uuid "3a171e2d-e22e-440a-9208-c870dbec11f7")
+		)
+		(instances
+			(project "openHCOP-bolt-on"
+				(path "/fa2cb877-6de8-475b-b03d-b6472578ad1d"
+					(reference "R8")
+					(unit 1)
+				)
+			)
+		)
+	)
+
 	(sheet_instances
 		(path "/"
 			(page "1")
