@@ -42,7 +42,11 @@ The controller needs two signals:
 
 Safety and noise handling in the firmware:
 
-- dwell is cut after 20 ms if IGN stays low (stuck ECU line);
+- dwell is cut if IGN stays low (stuck ECU line) longer than the last time
+  between two ignition events, at least 20 ms and at most 100 ms. Above
+  3000 rpm that is 20 ms; at cranking it is 100 ms, so the long cranking dwell
+  of the ECU (P13: about 30–40 ms at 200–300 rpm) is never cut and the spark
+  comes on time;
 - a CYP pulse sooner than 3/8 of the last CYP period is ignored as noise;
 - watchdog 30 ms;
 - spark latency (IGN rising edge to coil off) about 2.5 µs.
@@ -165,9 +169,6 @@ later.
 
 - The current firmware sync logic and the output and supply protection are
   verified in simulation and DRC only, not yet on a car.
-- The dwell safety cut (20 ms) can end the dwell before the ECU spark at
-  cranking speed if the ECU charges the coil longer than that (P13 at
-  200–300 rpm: about 30–40 ms by its tables). The spark then comes early.
 - The CYP input threshold is about 1.7 V. At cranking the CYL sensor pulse may
   be weaker, then sync happens only once the engine turns faster.
 - The tach output drives the tachometer, the A/T and the cruise control units

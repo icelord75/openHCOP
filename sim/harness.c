@@ -2,7 +2,8 @@
  * openHCOP firmware simulation test bench (simavr, ATtiny44 @ 8 MHz)
  *
  * Feeds CYP1 (PA0) and IGN (PA2) like the ECU/distributor would and checks
- * coil outputs: firing order 1-3-4-2, dwell follows IGN, safety cut-off,
+ * coil outputs: firing order 1-3-4-2, dwell follows IGN, safety cut-off
+ * (also at cranking speed),
  * spark latency, CYP1 edge handling, watchdog stability.
  *
  * Usage: ./harness firmware.elf [-v]
@@ -16,7 +17,8 @@
 #include "avr_ioport.h"
 
 #define F_SIM 8000000.0
-#define MAX_DWELL_MS 20.0   /* must match MAX_DWELL_US in src/main.c */
+#define RUN_DWELL_MS 20.0    /* must match RUN_DWELL_US in src/main.c */
+#define CRANK_DWELL_MS 100.0 /* must match CRANK_DWELL_US in src/main.c */
 #define MAX_LATENCY_US 4.0 /* IGN rising edge -> coil OFF (asm stub gives ~2.6 us) */
 
 enum { CH_CYL1 = 1, CH_CYL2, CH_CYL3, CH_CYL4, CH_TACH, CH_LED };
@@ -32,6 +34,8 @@ static double last_off_ms = 0, last_on_ms = 0;
 static double max_latency_us = 0;
 static int order[64], norder = 0;
 static int led_toggles = 0;
+static double dwells[64]; /* coil ON -> OFF time of every spark */
+static int ndwell = 0;
 
 static double now_ms(void) { return avr->cycle / F_SIM * 1000.0; }
 
@@ -50,6 +54,8 @@ static void out_cb(avr_irq_t *irq, uint32_t v, void *p)
                         last_on_ms = now_ms();
                 } else {
                         last_off_ms = now_ms();
+                        if (ndwell < 64)
+                                dwells[ndwell++] = last_off_ms - last_on_ms;
                         double lat = (now_ms() - ign_edge_ms) * 1000.0;
                         if (lat < 1000.0 && lat > max_latency_us)
                                 max_latency_us = lat;
@@ -75,7 +81,7 @@ static void run_ms(double ms)
 static void ign(int level) { ign_edge_ms = now_ms(); avr_raise_irq(in_ign, level); }
 static void cyp(int level) { avr_raise_irq(in_cyp, level); }
 static int truth[64], ntruth = 0; /* true cylinder of every ignition event (engine models) */
-static void reset_log(void) { norder = 0; led_toggles = 0; ntruth = 0; }
+static void reset_log(void) { norder = 0; led_toggles = 0; ntruth = 0; ndwell = 0; }
 
 /* one ignition event: IGN low (dwell) then high (spark) */
 static void spark(double dwell_ms, double rest_ms) { ign(0); run_ms(dwell_ms); ign(1); run_ms(rest_ms); }
@@ -139,6 +145,33 @@ static void check(const char *name, int ok, const char *detail)
         printf("%-58s %s%s%s\n", name, ok ? "PASS" : "FAIL", detail ? "  " : "", detail ? detail : "");
         if (!ok)
                 failures++;
+}
+
+/* every logged dwell must be exp_ms (the IGN pulse): the cut-off never came first */
+static void check_dwells(const char *name, double exp_ms)
+{
+        char buf[128];
+        double lo = 1e9, hi = 0;
+        for (int i = 0; i < ndwell; i++) {
+                if (dwells[i] < lo) lo = dwells[i];
+                if (dwells[i] > hi) hi = dwells[i];
+        }
+        int ok = ndwell > 0 && lo > exp_ms - 0.05 && hi < exp_ms + 0.05;
+        snprintf(buf, sizeof buf, "%d sparks, dwell %.3f..%.3f ms", ndwell, ndwell ? lo : 0, hi);
+        check(name, ok, buf);
+}
+
+/* MCU reset; simavr drops the pin levels on reset and an IRQ with an unchanged
+ * value is not delivered: set the inputs to 1 again by real edges */
+static void mcu_reset(void)
+{
+        cyp(0);
+        ign(0);
+        avr_reset(avr);
+        run_ms(1);
+        cyp(1);
+        ign(1);
+        run_ms(10);
 }
 
 static void check_order(const char *name, const int *exp, int n)
@@ -266,7 +299,7 @@ int main(int argc, char **argv)
         run_ms(10);
         double cut = last_off_ms - last_on_ms;
         snprintf(d, sizeof d, "cut after %.2f ms", cut);
-        check("T6 IGN stuck low: safety cut at MAX_DWELL", cut > MAX_DWELL_MS - 0.3 && cut < MAX_DWELL_MS + 0.3, d);
+        check("T6 IGN stuck low at 3000 rpm: safety cut at 20 ms", cut > RUN_DWELL_MS - 0.3 && cut < RUN_DWELL_MS + 0.3, d);
         phase = 1;
         engine(3, 3, 7, 1);
         check_order("T6 order continues after stuck IGN", seq, 4);
@@ -352,19 +385,96 @@ int main(int argc, char **argv)
         /* T14: MCU reset while the engine runs at 6000 rpm: no sparks until
          * CYP1, then the right order from the first spark */
         if (verbose) printf("--- T14\n");
-        /* simavr drops the pin levels on reset and an IRQ with an unchanged
-         * value is not delivered: set the inputs to 1 again by real edges */
-        cyp(0);
-        ign(0);
-        avr_reset(avr);
-        run_ms(1);
-        cyp(1);
-        ign(1);
-        run_ms(10);
+        mcu_reset();
         phase = 1;
         reset_log();
         engine_hi(12);
         check_truth("T14 reset at 6000 rpm: first spark after CYP1 is right", 0, 4);
+
+        /* T15: IGN stuck low at 6000 rpm (P13 timing), CYP1 comes inside that
+         * dwell and restarts Timer1: the cut-off must still come at 20 ms */
+        if (verbose) printf("--- T15\n");
+        engine_hi(3); /* up to the cyl1 event */
+        reset_log();
+        log_truth();
+        ign(0);
+        run_ms(1.0);
+        cyp_pulse(0.3);
+        run_ms(40);
+        ign(1);
+        run_ms(2);
+        phase = 1;
+        cut = last_off_ms - last_on_ms;
+        snprintf(d, sizeof d, "cut after %.2f ms", cut);
+        check("T15 IGN stuck, CYP1 inside the dwell: cut at 20 ms", cut > RUN_DWELL_MS - 0.3 && cut < RUN_DWELL_MS + 0.3, d);
+        engine_hi(8);
+        check_truth("T15 order continues after it", 0, 0);
+
+        /* T16: start from power-up at cranking speed: 250 rpm (120 ms between
+         * ignition events), the ECU charges the coil for 40 ms */
+        if (verbose) printf("--- T16\n");
+        mcu_reset();
+        reset_log();
+        cyp_pulse(0.3);
+        phase = 0;
+        engine(12, 40, 80, 1);
+        check_truth("T16 cranking 250 rpm: order 1-3-4-2", 0, 0);
+        check_dwells("T16 cranking 250 rpm: 40 ms dwell not cut", 40);
+
+        /* T17: slow cranking with a weak battery: 150 rpm, 60 ms dwell */
+        if (verbose) printf("--- T17\n");
+        reset_log();
+        engine(8, 60, 140, 1);
+        check_truth("T17 cranking 150 rpm: order 1-3-4-2", 0, 0);
+        check_dwells("T17 cranking 150 rpm: 60 ms dwell not cut", 60);
+
+        /* T18: IGN stuck low while cranking: the cut-off comes at 100 ms */
+        if (verbose) printf("--- T18\n");
+        reset_log();
+        log_truth();
+        ign(0);
+        run_ms(150);
+        ign(1);
+        phase = (phase + 1) % 4;
+        run_ms(50);
+        cut = last_off_ms - last_on_ms;
+        snprintf(d, sizeof d, "cut after %.2f ms", cut);
+        check("T18 IGN stuck low cranking: safety cut at 100 ms", cut > CRANK_DWELL_MS - 0.3 && cut < CRANK_DWELL_MS + 0.3, d);
+        engine(6, 60, 140, 1);
+        check_truth("T18 order continues after it", 0, 0);
+
+        /* T19: the engine starts: period and ECU dwell shrink event by event
+         * from cranking to 3000 rpm, no dwell may be cut */
+        if (verbose) printf("--- T19\n");
+        reset_log();
+        {
+                static const double ev[][2] = {{40, 80}, {35, 70}, {30, 55}, {22, 45}, {15, 35}, {9, 26},
+                                               {6, 18}, {5, 13}, {4, 10}, {3.5, 8}};
+                int bad = 0;
+                for (unsigned i = 0; i < sizeof ev / sizeof ev[0]; i++) {
+                        int n0 = ndwell;
+                        engine(1, ev[i][0], ev[i][1], 1);
+                        if (ndwell != n0 + 1 || dwells[n0] < ev[i][0] - 0.05 || dwells[n0] > ev[i][0] + 0.05)
+                                bad++;
+                }
+                snprintf(d, sizeof d, "%d of 10 dwells differ from IGN", bad);
+                check("T19 engine starts: every dwell follows IGN", bad == 0, d);
+        }
+        engine(8, 3, 7, 1);
+        check_truth("T19 engine starts: order 1-3-4-2", 0, 0);
+
+        /* T20: IGN stuck low at idle, 800 rpm: the cut-off is one ignition
+         * period (37.5 ms) */
+        if (verbose) printf("--- T20\n");
+        engine(8, 4, 33.5, 1);
+        reset_log();
+        ign(0);
+        run_ms(60);
+        ign(1);
+        run_ms(10);
+        cut = last_off_ms - last_on_ms;
+        snprintf(d, sizeof d, "cut after %.2f ms", cut);
+        check("T20 IGN stuck low at 800 rpm: cut after one period", cut > 37.5 - 0.3 && cut < 37.5 + 0.3, d);
 
         printf("\n%s: %d failure(s)\n", failures ? "FAILED" : "ALL PASSED", failures);
         return failures ? 1 : 0;
