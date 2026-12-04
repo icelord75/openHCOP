@@ -471,10 +471,43 @@ int main(int argc, char **argv)
         ign(0);
         run_ms(60);
         ign(1);
+        phase = (phase + 1) % 4;
         run_ms(10);
         cut = last_off_ms - last_on_ms;
         snprintf(d, sizeof d, "cut after %.2f ms", cut);
         check("T20 IGN stuck low at 800 rpm: cut after one period", cut > 37.5 - 0.3 && cut < 37.5 + 0.3, d);
+
+        /* T21: random walk of engine speed 150..3000 rpm with +-25% jitter from
+         * event to event (compression strokes while cranking), ECU-like dwell
+         * (35% of the period, 3..40 ms): order right, no dwell cut */
+        if (verbose) printf("--- T21\n");
+        {
+                srand(12345);
+                double per = 120.0;
+                int bad = 0, total = 0, wrong = 0;
+                for (int blk = 0; blk < 25; blk++) {
+                        reset_log();
+                        for (int i = 0; i < 40; i++) {
+                                per *= 0.85 + 0.30 * rand() / (double)RAND_MAX;
+                                if (per < 20) per = 20;
+                                if (per > 200) per = 200;
+                                double p = per * (0.75 + 0.5 * rand() / (double)RAND_MAX);
+                                double dw = p * 0.35;
+                                if (dw < 3) dw = 3;
+                                if (dw > 40) dw = 40;
+                                int n0 = ndwell;
+                                engine(1, dw, p - dw, 1);
+                                total++;
+                                if (ndwell != n0 + 1 || dwells[n0] < dw - 0.05 || dwells[n0] > dw + 0.05)
+                                        bad++;
+                        }
+                        for (int i = 0; i < norder && i < ntruth; i++)
+                                wrong += (order[i] != truth[i]);
+                        wrong += (norder != ntruth);
+                }
+                snprintf(d, sizeof d, "%d events, %d dwells cut, %d wrong sparks", total, bad, wrong);
+                check("T21 random speed 150..3000 rpm: order and dwell", bad == 0 && wrong == 0, d);
+        }
 
         printf("\n%s: %d failure(s)\n", failures ? "FAILED" : "ALL PASSED", failures);
         return failures ? 1 : 0;
