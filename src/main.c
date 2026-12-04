@@ -28,15 +28,32 @@
 #define IGN PINA2
 
 // Max coil dwell (safety cut-off if IGN from ECU stays LOW too long).
-// Normally the spark happens on the IGN rising edge; this limit only
-// matters if the ECU pulse is longer than the limit or the line is stuck.
-// Timer0 tick = 1024 / 8 MHz = 128 us, max ~32.7 ms.
-// 20 ms matches the effective limit of the previous firmware
-// (that one actually ran at 1 MHz because of CKDIV8 in lfuse 0x52).
-#define MAX_DWELL_US 20000UL
-#define DWELL_TICKS ((MAX_DWELL_US + 64UL) / 128UL)
-#if DWELL_TICKS < 1 || DWELL_TICKS > 256
-#error "MAX_DWELL_US out of range (128..32768 us)"
+// Normally the spark happens on the IGN rising edge; the cut-off only matters
+// if the line is stuck low. A cut-off that comes before the ECU spark fires the
+// coil early, so it must never be shorter than a real ECU dwell.
+// The ECU dwell is always shorter than the time between two ignition events
+// (it has to stop charging to fire), so the limit is the last IGN period
+// (falling edge to falling edge), but not less than RUN_DWELL_US and not more
+// than CRANK_DWELL_US:
+// - above 3000 rpm (period < 20 ms): 20 ms, as before;
+// - 600..3000 rpm: one ignition period;
+// - cranking (P13 at 200-300 rpm charges the coil for about 30-40 ms, longer
+//   with a low battery), the first dwell after sync or after a pause: 100 ms.
+// Timer1 tick = 1024 / 8 MHz = 128 us.
+#define RUN_DWELL_US 20000UL
+#define CRANK_DWELL_US 100000UL
+#define RUN_DWELL_TICKS ((RUN_DWELL_US + 64UL) / 128UL)
+#define CRANK_DWELL_TICKS ((CRANK_DWELL_US + 64UL) / 128UL)
+#if RUN_DWELL_US < 1000UL || CRANK_DWELL_US < RUN_DWELL_US || CRANK_DWELL_US > 131000UL
+#error "RUN_DWELL_US / CRANK_DWELL_US out of range"
+#endif
+#define RUN_LIMIT ((uint16_t)RUN_DWELL_TICKS)
+#define CRANK_LIMIT ((uint16_t)CRANK_DWELL_TICKS)
+// The last IGN period is not used while Timer1 is this close to its overflow
+// (see the IGN falling edge handler)
+#define DWELL_T_GUARD 0xFC00U
+#if CRANK_DWELL_TICKS >= 0x10000UL - DWELL_T_GUARD
+#error "CRANK_DWELL_US too long for DWELL_T_GUARD"
 #endif
 
 // LED blink period while waiting for first CYP1 (toggle interval)
@@ -54,8 +71,8 @@
 // pulses were lost, the engine stalled) the period is forgotten and the next
 // pulse is accepted unconditionally, so a real pulse is not rejected after a
 // false one, after lost IGN pulses (ignition cut) or after a restart.
-// Note: every dwell start resets the shared prescaler, so Timer1 loses up to
-// one tick per spark. It affects both compared values equally.
+// Timer1 also times the dwell cut-off (compare B) and the IGN period, both
+// shifted when a CYP1 pulse restarts it.
 
 #define WATCHDOG_DELAY WDTO_30MS // Set watchdog for 30 mSec
 
@@ -70,25 +87,25 @@ static volatile uint8_t DWELL_POS = 0;       // position 1..4 of the last starte
 static volatile uint8_t PREV_PINA = 0;
 static volatile uint16_t CYP_PERIOD = 0;     // last CYP1 period in Timer1 ticks, 0 = unknown
 static volatile uint8_t CYP_TIMER_VALID = 0; // Timer1 has not overflowed since the last accepted CYP1
+static volatile uint16_t DWELL_T = 0;        // Timer1 at the last IGN falling edge
+static volatile uint8_t DWELL_T_VALID = 0;   // DWELL_T can be used to measure the IGN period
 
 static INLINE void Led_Toggle(void)
 {
         PINA = _BV(LED); // writing 1 to PINx toggles the output
 }
 
-static INLINE void Dwell_Timer_Start(void)
+// Dwell cut-off: Timer1 compare B, `ticks` after Timer1 value `now`
+static INLINE void Dwell_Timer_Start(uint16_t now, uint16_t ticks)
 {
-        TCCR0B = 0;                           // stop
-        TCNT0 = 0;
-        TIFR0 = _BV(OCF0A);                   // clear pending compare flag
-        GTCCR = _BV(PSR10);                   // reset prescaler -> exact timeout
-        TCCR0B = _BV(CS02) | _BV(CS00);       // clk/1024, start
+        OCR1B = now + ticks;
+        TIFR1 = _BV(OCF1B);   // clear a stale compare flag
+        TIMSK1 |= _BV(OCIE1B);
 }
 
 static INLINE void Dwell_Timer_Stop(void)
 {
-        TCCR0B = 0;
-        TIFR0 = _BV(OCF0A);
+        TIMSK1 &= ~_BV(OCIE1B);
 }
 
 // Start charging the coil for position 1..4, firing order 1-3-4-2
@@ -127,7 +144,7 @@ static INLINE void Fire(void)
 }
 
 // Dwell safety limit reached -> fire now
-ISR(TIM0_COMPA_vect)
+ISR(TIM1_COMPB_vect)
 {
         if (DWELL_ACTIVE)
         {
@@ -153,6 +170,7 @@ ISR(TIM1_COMPA_vect)
 ISR(TIM1_OVF_vect)
 {
         CYP_TIMER_VALID = 0;
+        DWELL_T_VALID = 0;
 }
 
 // PCINT0: CYP1 (PA0) and IGN (PA2), both edges.
@@ -267,6 +285,7 @@ static void Pcint0_Tail(uint8_t pins, uint8_t changed)
                 {
                         TIFR1 = _BV(TOV1);
                         CYP_TIMER_VALID = 0;
+                        DWELL_T_VALID = 0;
                 }
                 uint16_t elapsed = TCNT1;
                 uint8_t next = NEXT_CYL;
@@ -283,9 +302,28 @@ static void Pcint0_Tail(uint8_t pins, uint8_t changed)
                         // Trust the measured period only if the counter agreed
                         // and the pulse is not suspiciously late
                         CYP_PERIOD = (expected && valid && (period == 0 || elapsed / 2 <= period)) ? elapsed : 0;
+                        // Timer1 restarts from 0: move the IGN period start
+                        // and the dwell cut-off by the same amount (modulo
+                        // 2^16, so this also works after an overflow). The
+                        // period start is dropped if it is too old to matter,
+                        // otherwise it could look recent again after the shift.
+                        uint16_t age = elapsed - DWELL_T;
+                        if (age >= CRANK_LIMIT)
+                        {
+                                DWELL_T_VALID = 0;
+                        }
+                        DWELL_T = (uint16_t)0 - age;
+                        if (DWELL_ACTIVE)
+                        {
+                                // A cut-off already due has its flag pending
+                                // and fires right after this ISR. Never set 0:
+                                // the TCNT1 write blocks that compare match.
+                                uint16_t cut = OCR1B - elapsed;
+                                OCR1B = cut ? cut : 1;
+                        }
                         TCNT1 = 0;
                         TIFR1 = _BV(TOV1);
-                        TIMSK1 = _BV(TOIE1); // blink off, overflow watch on
+                        TIMSK1 = (TIMSK1 & _BV(OCIE1B)) | _BV(TOIE1); // blink off, overflow watch on, dwell cut-off kept
                         CYP_TIMER_VALID = 1;
                         NEXT_CYL = ign_low ? 2 : 1;
                         Led_Toggle();
@@ -295,6 +333,24 @@ static void Pcint0_Tail(uint8_t pins, uint8_t changed)
         // IGN falling edge = start dwell on the next coil
         if ((changed & _BV(IGN)) && !(pins & _BV(IGN)))
         {
+                // Dwell limit from the last IGN period (see RUN_DWELL_US).
+                // Unknown period (first IGN edge, Timer1 overflow, more than
+                // CRANK_DWELL_US since the last edge) -> the long limit.
+                // Close to the overflow a period start that a CYP1 pulse moved
+                // below 0 could wrap and look recent, so it is not used there.
+                uint16_t now = TCNT1;
+                uint16_t limit = CRANK_LIMIT;
+                if (DWELL_T_VALID && !(TIFR1 & _BV(TOV1)) && now < DWELL_T_GUARD)
+                {
+                        uint16_t period = now - DWELL_T;
+                        if (period < CRANK_LIMIT)
+                        {
+                                limit = (period < RUN_LIMIT) ? RUN_LIMIT : period;
+                        }
+                }
+                DWELL_T = now;
+                DWELL_T_VALID = 1;
+
                 uint8_t pos = NEXT_CYL;
                 if (pos != 0 && !DWELL_ACTIVE)
                 {
@@ -302,7 +358,7 @@ static void Pcint0_Tail(uint8_t pins, uint8_t changed)
                         PORTA |= _BV(TACHO); // ON TACH
                         DWELL_ACTIVE = 1;
                         DWELL_POS = pos;
-                        Dwell_Timer_Start();
+                        Dwell_Timer_Start(now, limit);
                         // Advance; if CYP1 is lost keep going 1-3-4-2,
                         // next CYP1 re-syncs anyway
                         NEXT_CYL = (pos >= 4) ? 1 : (uint8_t)(pos + 1);
@@ -331,16 +387,11 @@ int main(void)
         DDRB = _BV(IGNITION1) | _BV(IGNITION2) | _BV(IGNITION3);
         DDRA = _BV(TACHO) | _BV(LED) | _BV(IGNITION4);
 
-        // Timer0: dwell safety limit, CTC, started per dwell
-        TCCR0A = _BV(WGM01);
-        TCCR0B = 0;
-        OCR0A = (uint8_t)(DWELL_TICKS - 1);
-        TIMSK0 = _BV(OCIE0A);
-
         // Timer1: free running, clk/1024. LED blink time base before sync,
-        // CYP1 period measurement after
+        // CYP1 period measurement after; IGN period and dwell cut-off (compare B)
         CYP_PERIOD = 0;
         CYP_TIMER_VALID = 0;
+        DWELL_T_VALID = 0;
         TCCR1A = 0;
         TCCR1B = _BV(CS12) | _BV(CS10);
         TCNT1 = 0;
