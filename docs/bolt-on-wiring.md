@@ -1,11 +1,12 @@
 # Bolt-On: wiring
 
 The Bolt-On version sits between the ECU harness and the distributor
-(OBD1 Honda, separate igniter in the distributor). The harness is cut
-open on the distributor side for three wires, so the original igniter
-and coil are disabled, and openHCOP takes over.
+(OBD1 Honda, separate igniter in the distributor). You cut three wires of
+the harness on the distributor side. This disables the original igniter
+and coil, and openHCOP takes over.
 
-Extracted from the former Eagle drawing `schematics/Bolt-On/connection.sch`.
+The harness data comes from the former Eagle drawing
+`schematics/Bolt-On/connection.sch`.
 
 ## Distributor harness
 
@@ -19,10 +20,10 @@ distributor side are connected 1:1, except for the wires marked **cut**.
 | YEL/GRN | J1-1 | ignition signal from the ECU | **cut** | IGN |
 | ORN | J1-4 | CYL sensor, signal | through | CYP (tap) |
 | WHT | J1-8 | CYL sensor, ground | through | CYP ground (tap) |
-| BLU/GRN | J1-2 | CRANK/TDC sensor | through | — |
-| ORN/BLU | J1-3 | CRANK/TDC sensor | through | — |
-| BLU/YEL | J1-6 | CRANK/TDC sensor | through | — |
-| WHT/BLU | J1-7 | CRANK/TDC sensor | through | — |
+| BLU/GRN | J1-2 | CRANK/TDC sensor | through | not used |
+| ORN/BLU | J1-3 | CRANK/TDC sensor | through | not used |
+| BLU/YEL | J1-6 | CRANK/TDC sensor | through | not used |
+| WHT/BLU | J1-7 | CRANK/TDC sensor | through | not used |
 
 J1 pin 5 is not used in the drawing.
 
@@ -31,7 +32,7 @@ the CYL signal. Solder to them, do not cut.
 
 ## Board connector (2×9, `OPENHCOP0`)
 
-From the KiCad schematic in `schematics/Bolt-On/`.
+The pinout comes from the KiCad schematic in `schematics/Bolt-On/`.
 
 | Pin | Signal |
 |---|---|

@@ -33,23 +33,25 @@ The controller needs two signals:
 1. After power-up the coils stay off and the LED blinks every 0.5 s until the
    first CYP pulse comes.
 2. The CYP pulse tells that the next spark is cylinder 1. Every falling edge
-   of IGN starts the dwell on the next coil in the firing order, the rising edge
-   switches the coil off and fires it. The LED then toggles on every CYP pulse.
-3. The order is checked on every CYP pulse. If the ECU is already charging
-   when CYP comes (on a P13 ECU this happens above ~2000 rpm), that charge is
-   cylinder 1. So the order also recovers at speed, after a lost IGN pulse or
-   after a controller reset.
+   of IGN starts the dwell on the next coil in the firing order. The rising
+   edge switches the coil off and fires it. The LED then toggles on every CYP
+   pulse.
+3. The firmware checks the order on every CYP pulse. If the ECU is already
+   charging when CYP comes, that charge is cylinder 1 (a P13 ECU does this
+   above ~2000 rpm). So the order also recovers at speed, after a lost IGN
+   pulse or after a controller reset.
 
 Safety and noise handling in the firmware:
 
-- dwell is cut if IGN stays low (stuck ECU line) longer than the last time
-  between two ignition events, at least 20 ms and at most 100 ms. Above
-  3000 rpm that is 20 ms; at cranking it is 100 ms, so the long cranking dwell
-  of the ECU (P13: about 30–40 ms at 200–300 rpm) is never cut and the spark
-  comes on time;
-- a CYP pulse sooner than 3/8 of the last CYP period is ignored as noise;
-- watchdog 30 ms;
-- spark latency (IGN rising edge to coil off) about 2.5 µs.
+- If IGN stays low (stuck ECU line) longer than the last time between two
+  ignition events, the firmware cuts the dwell. This limit is at least 20 ms
+  and at most 100 ms. Above 3000 rpm it is 20 ms. At cranking it is 100 ms,
+  so the firmware never cuts the long cranking dwell of the ECU (P13: about
+  30 to 40 ms at 200 to 300 rpm), and the spark comes on time.
+- The firmware ignores a CYP pulse that comes sooner than 3/8 of the last CYP
+  period, as noise.
+- Watchdog: 30 ms.
+- Spark latency (IGN rising edge to coil off): about 2.5 µs.
 
 The CYL sensor wires are shared with the ECU: solder to them, do not cut or
 twist over them.
@@ -60,14 +62,14 @@ Both boards use an ATtiny44A (internal 8 MHz RC oscillator), a 78L05 regulator,
 a transistor input stage for the CYL sensor and a transistor tach output.
 Protection:
 
-- each coil output: 100 Ω series resistor, 10 kΩ pull-down (coils stay off
-  while the MCU is in reset) and 6.2 V clamp zener;
-- supply: SS14 reverse polarity diode and SMBJ18A TVS on the logic supply
-  (coil current does not flow through the diode), 100 µH filter choke;
+- Each coil output: 100 Ω series resistor, 10 kΩ pull-down (coils stay off
+  while the MCU is in reset) and 6.2 V clamp zener.
+- Supply: SS14 reverse polarity diode and SMBJ18A TVS on the logic supply
+  (coil current does not flow through the diode), 100 µH filter choke.
 - IGN input: 30 kΩ pull-up to +12 V (it replaces the pull-up of the removed
   igniter), 30 kΩ series resistor and 4.7 V zener.
 
-Both boards have the same schematic; they differ only in the board outline
+Both boards have the same schematic. They differ only in the board outline
 and how they connect. The design files are KiCad 9 projects (converted from
 the original Eagle design).
 
@@ -88,9 +90,9 @@ Board 80 × 50 mm, mounts in place of the distributor internals. Solder pads:
 ### Bolt-On (`schematics/Bolt-On/`)
 
 Board 46 × 50 mm, mounts outside the distributor and connects through a 2×9
-connector. Some parts are on the bottom side. The harness cuts three wires to
-the distributor (+12, tach and IGN) and taps the CYL sensor:
-see [docs/bolt-on-wiring.md](docs/bolt-on-wiring.md) for the wire colors, the
+connector. Some parts are on the bottom side. You cut three wires to the
+distributor (+12, tach and IGN) and tap the CYL sensor.
+[docs/bolt-on-wiring.md](docs/bolt-on-wiring.md) gives the wire colors, the
 wires to cut and the connector pinout.
 
 ### Distributor plugs
@@ -107,7 +109,7 @@ Wire colors of the distributor plug for OBD0, OBD1 and OBD2:
 | PA1 | tach output (high during dwell) |
 | PA2 | IGN input |
 | PA3 | LED |
-| PA4–PA6, RESET | ISP programming header J1 |
+| PA4 to PA6, RESET | ISP programming header J1 |
 | PB0, PB1, PB2, PA7 | coils of cylinders 1, 2, 3, 4 (high = charge) |
 
 ## Build and flash
@@ -126,14 +128,14 @@ Without PlatformIO (needs avr-gcc and avrdude):
     make fuse               # write fuses
     make install            # flash and write fuses
 
-The lfuse 0x52 keeps CKDIV8 programmed; the firmware switches the clock to the
+The lfuse 0x52 keeps CKDIV8 programmed. The firmware switches the clock to the
 full 8 MHz itself.
 
 ## Tests
 
-The firmware is tested in a simulator ([simavr](https://github.com/buserror/simavr)):
-the test bench feeds IGN and CYP signals like an engine at different speeds and
-checks the coil outputs, the firing order, dwell, latency and recovery from
+The firmware tests run in a simulator ([simavr](https://github.com/buserror/simavr)).
+The test bench feeds IGN and CYP signals like an engine at different speeds.
+It checks the coil outputs, the firing order, dwell, latency and recovery from
 noise and lost pulses. See [sim/README.md](sim/README.md).
 
     sudo apt install gcc-avr avr-libc simavr libsimavr-dev
@@ -144,7 +146,7 @@ If avr-gcc is only installed by PlatformIO, pass it explicitly:
 
 ## Manufacturing
 
-Gerber and drill files are made from the KiCad boards, for example:
+kicad-cli makes the Gerber and drill files from the KiCad boards, for example:
 
     cd schematics/Internal
     kicad-cli pcb export gerbers --subtract-soldermask -o gerber/ openHCOP-internal.kicad_pcb
@@ -163,16 +165,16 @@ later.
 | `schematics/Internal/`, `schematics/Bolt-On/` | KiCad 9 projects: schematic, board, footprint and symbol libraries |
 | `docs/bolt-on-wiring.md` | Bolt-On harness wiring and connector pinout |
 | `docs/openHCOP.pdf` | original presentation: schematic, parts list, wiring (original revision, before the protection rework) |
-| `images/` | installation photo, distributor plug chart, coil drawing; `board.png` and `shematics.png` show the original revision |
+| `images/` | installation photo, distributor plug chart, coil drawing. `board.png` and `shematics.png` show the original revision |
 
 ## Known limitations
 
 - The current firmware sync logic and the output and supply protection are
   verified in simulation and DRC only, not yet on a car.
-- The CYP input threshold is about 1.7 V. At cranking the CYL sensor pulse may
-  be weaker, then sync happens only once the engine turns faster.
+- The CYP input threshold is about 1.7 V. The CYL sensor pulse may be weaker
+  at cranking. Then sync happens only once the engine turns faster.
 - The tach output drives the tachometer, the A/T and the cruise control units
-  through a 10 kΩ pull-up; check that all of them work.
+  through a 10 kΩ pull-up. Check that all of them work.
 
 ## License
 
