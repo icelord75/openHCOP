@@ -21,3 +21,6 @@ fp-info-cache
 *.lck
 _autosave-*
 \#auto_saved_files\#
+
+# Конфиги помощника по пайке (генерирует solder-helper/export_board.py)
+*.solder.js
