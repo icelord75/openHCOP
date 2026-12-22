@@ -24,13 +24,19 @@ $(FW_ELF): $(FW_SRC)
 harness: harness.c
 	$(CC) -O1 -Wall -I$(SIMAVR_INC) -o $@ $< -lsimavr
 
+# The parts of the test bench run at the same time, the output comes in order
+PARTS = 1 2 3 4
+
 test: harness $(FW_ELF)
-	./harness $(FW_ELF)
+	@for p in $(PARTS); do ./harness $(FW_ELF) $$p >part$$p.log 2>&1 & eval "pid$$p=$$!"; done; \
+	rc=0; for p in $(PARTS); do eval "wait \$$pid$$p" || rc=1; cat part$$p.log; done; \
+	rm -f part*.log; \
+	if [ $$rc = 0 ]; then echo "ALL PARTS PASSED"; else echo "SOME TESTS FAILED"; fi; exit $$rc
 
 v: harness $(FW_ELF)
 	./harness $(FW_ELF) -v
 
 clean:
-	rm -f harness $(FW_ELF)
+	rm -f harness $(FW_ELF) part*.log
 
 .PHONY: all test v clean

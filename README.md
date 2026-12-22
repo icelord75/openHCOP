@@ -50,6 +50,10 @@ Safety and noise handling in the firmware:
   30 to 40 ms at 200 to 300 rpm), and the spark comes on time.
 - The firmware ignores a CYP pulse that comes sooner than 3/8 of the last CYP
   period, as noise.
+- If neither IGN nor CYP comes for 1 s (the engine stopped with the ignition
+  on), the firmware forgets the order. On the next start the coils stay off and
+  the LED blinks until the first CYP pulse, as after power-up. A CYP sensor that
+  fails while the engine runs does not stop the sparks.
 - Watchdog: 30 ms.
 - Spark latency (IGN rising edge to coil off): about 2.5 µs.
 
@@ -131,6 +135,9 @@ Without PlatformIO (needs avr-gcc and avrdude):
 The lfuse 0x52 keeps CKDIV8 programmed. The firmware switches the clock to the
 full 8 MHz itself.
 
+The ready firmware is in `release/`. [CHANGELOG.md](CHANGELOG.md) lists the
+changes.
+
 ## Tests
 
 The firmware tests run in a simulator ([simavr](https://github.com/buserror/simavr)).
@@ -162,6 +169,7 @@ later.
 |---|---|
 | `src/` | firmware and its Makefile |
 | `sim/` | simulation test bench |
+| `release/` | ready firmware (`.hex`) with its SHA-256 |
 | `schematics/Internal/`, `schematics/Bolt-On/` | KiCad 9 projects: schematic, board, footprint and symbol libraries |
 | `docs/bolt-on-wiring.md` | Bolt-On harness wiring and connector pinout |
 | `docs/openHCOP.pdf` | original presentation: schematic, parts list, wiring (original revision, before the protection rework) |

@@ -6,7 +6,9 @@
  * (also at cranking speed),
  * spark latency, CYP1 edge handling, watchdog stability.
  *
- * Usage: ./harness firmware.elf [-v]
+ * Usage: ./harness firmware.elf [-v] [part]
+ * part: 1 = T1..T21, 2 = T22, 3 = T23, 4 = T24, none = all. The parts do not
+ * depend on each other, the Makefile runs them at the same time.
  * Exit code: 0 = all tests passed, 1 = failure
  */
 #include <stdio.h>
@@ -205,10 +207,18 @@ static void check_truth(const char *name, int from_spark, int from_event)
 int main(int argc, char **argv)
 {
         if (argc < 2) {
-                fprintf(stderr, "usage: %s firmware.elf [-v]\n", argv[0]);
+                fprintf(stderr, "usage: %s firmware.elf [-v] [part 1..4]\n", argv[0]);
                 return 2;
         }
-        verbose = (argc > 2 && !strcmp(argv[2], "-v"));
+        int part = 0; /* 0 = all */
+        for (int i = 2; i < argc; i++) {
+                if (!strcmp(argv[i], "-v"))
+                        verbose = 1;
+                else if ((part = atoi(argv[i])) < 1 || part > 4) {
+                        fprintf(stderr, "unknown argument %s\n", argv[i]);
+                        return 2;
+                }
+        }
 
         elf_firmware_t fw;
         memset(&fw, 0, sizeof fw);
@@ -240,6 +250,9 @@ int main(int argc, char **argv)
 
         static const int seq[] = {1, 3, 4, 2, 1, 3, 4, 2, 1, 3, 4, 2, 1, 3, 4, 2};
         char d[128];
+
+        if (part > 1)
+                goto stop_tests;
 
         /* T1 */
         if (verbose) printf("--- T1\n");
@@ -507,6 +520,44 @@ int main(int argc, char **argv)
                 }
                 snprintf(d, sizeof d, "%d events, %d dwells cut, %d wrong sparks", total, bad, wrong);
                 check("T21 random speed 150..3000 rpm: order and dwell", bad == 0 && wrong == 0, d);
+        }
+
+stop_tests:
+        /* T22, T23: the engine stops with the ignition on, the crank turns to
+         * another position without IGN pulses, then the starter runs again: no
+         * spark until CYP1, then every spark is right. T22 stops for less than
+         * one Timer1 overflow (8.4 s), T23 for longer */
+        for (int t = 22; t <= 23; t++) {
+                if (part != 0 && part != t - 20)
+                        continue;
+                if (verbose) printf("--- T%d\n", t);
+                char name[64];
+                while (phase != 0)
+                        engine(1, 3, 7, 1);
+                engine(9, 3, 7, 1);
+                run_ms(t == 22 ? 3000 : 10000);
+                reset_log();
+                phase = 2;
+                engine(10, 40, 80, 1); /* two events before CYP1 */
+                snprintf(name, sizeof name, "T%d engine stopped for %d s: no spark before CYP1", t, t == 22 ? 3 : 10);
+                check_truth(name, 0, 2);
+        }
+
+        /* T24: CYP1 sensor dead while driving, longer than a Timer1 overflow:
+         * this is not a stop, the sparks must go on in the right order */
+        if (part == 0 || part == 4) {
+                if (verbose) printf("--- T24\n");
+                int bad = 0;
+                engine(8, 3, 7, 1); /* in sync before the sensor dies */
+                for (int blk = 0; blk < 20; blk++) {
+                        reset_log();
+                        engine(60, 3, 7, 0);
+                        bad += (norder != ntruth);
+                        for (int i = 0; i < norder && i < ntruth; i++)
+                                bad += (order[i] != truth[i]);
+                }
+                snprintf(d, sizeof d, "%d errors", bad);
+                check("T24 CYP dead for 12 s at 3000 rpm: sparks go on", bad == 0, d);
         }
 
         printf("\n%s: %d failure(s)\n", failures ? "FAILED" : "ALL PASSED", failures);

@@ -14,6 +14,12 @@
 #include <avr/io.h>
 #include <avr/wdt.h>
 #include <avr/interrupt.h>
+#include <avr/pgmspace.h>
+
+// Firmware version. There is no serial port or display, so the text is only
+// stored in the flash: read the chip back and look for "openHCOP" in the dump
+#define FW_VERSION "1.0.0"
+static const char FW_ID[] PROGMEM __attribute__((used)) = "openHCOP " FW_VERSION;
 
 // OUTPUT
 #define IGNITION1 PINB0
@@ -71,8 +77,16 @@
 // pulses were lost, the engine stalled) the period is forgotten and the next
 // pulse is accepted unconditionally, so a real pulse is not rejected after a
 // false one, after lost IGN pulses (ignition cut) or after a restart.
+// After a stop the count of sparks says nothing: the crank may turn to another
+// position without IGN pulses. If neither IGN nor CYP1 came for STALL_TICKS, the
+// next IGN edge forgets the order and the coils wait for CYP1, as after power-up.
+// (At the slowest cranking, 60 rpm, IGN comes every 0.5 s.) A dead CYP1 sensor
+// alone does not stop the sparks.
 // Timer1 also times the dwell cut-off (compare B) and the IGN period, both
 // shifted when a CYP1 pulse restarts it.
+
+#define STALL_MS 1000UL
+#define STALL_TICKS ((uint16_t)(F_CPU / 1024UL * STALL_MS / 1000UL))
 
 #define WATCHDOG_DELAY WDTO_30MS // Set watchdog for 30 mSec
 
@@ -89,6 +103,9 @@ static volatile uint16_t CYP_PERIOD = 0;     // last CYP1 period in Timer1 ticks
 static volatile uint8_t CYP_TIMER_VALID = 0; // Timer1 has not overflowed since the last accepted CYP1
 static volatile uint16_t DWELL_T = 0;        // Timer1 at the last IGN falling edge
 static volatile uint8_t DWELL_T_VALID = 0;   // DWELL_T can be used to measure the IGN period
+
+static volatile uint16_t LAST_T = 0;         // Timer1 at the last IGN falling edge or accepted CYP1
+static volatile uint8_t LAST_OVF = 0;        // Timer1 overflows since then, 2 = two or more
 
 static INLINE void Led_Toggle(void)
 {
@@ -166,11 +183,21 @@ ISR(TIM1_COMPA_vect)
         }
 }
 
-// No CYP1 for ~8.4 s: elapsed time is no longer measurable (enabled after sync)
-ISR(TIM1_OVF_vect)
+// No CYP1 for ~8.4 s: elapsed time is no longer measurable
+static INLINE void Timer1_Overflow(void)
 {
         CYP_TIMER_VALID = 0;
         DWELL_T_VALID = 0;
+        if (LAST_OVF < 2)
+        {
+                LAST_OVF++;
+        }
+}
+
+// Enabled after sync
+ISR(TIM1_OVF_vect)
+{
+        Timer1_Overflow();
 }
 
 // PCINT0: CYP1 (PA0) and IGN (PA2), both edges.
@@ -284,8 +311,7 @@ static void Pcint0_Tail(uint8_t pins, uint8_t changed)
                 if (TIFR1 & _BV(TOV1))
                 {
                         TIFR1 = _BV(TOV1);
-                        CYP_TIMER_VALID = 0;
-                        DWELL_T_VALID = 0;
+                        Timer1_Overflow();
                 }
                 uint16_t elapsed = TCNT1;
                 uint8_t next = NEXT_CYL;
@@ -325,6 +351,8 @@ static void Pcint0_Tail(uint8_t pins, uint8_t changed)
                         TIFR1 = _BV(TOV1);
                         TIMSK1 = (TIMSK1 & _BV(OCIE1B)) | _BV(TOIE1); // blink off, overflow watch on, dwell cut-off kept
                         CYP_TIMER_VALID = 1;
+                        LAST_T = 0;
+                        LAST_OVF = 0;
                         NEXT_CYL = ign_low ? 2 : 1;
                         Led_Toggle();
                 }
@@ -339,8 +367,16 @@ static void Pcint0_Tail(uint8_t pins, uint8_t changed)
                 // Close to the overflow a period start that a CYP1 pulse moved
                 // below 0 could wrap and look recent, so it is not used there.
                 uint16_t now = TCNT1;
+                if (TIFR1 & _BV(TOV1))
+                {
+                        // Overflow not handled yet: do it here, so that its ISR
+                        // does not count it as one that came after this edge
+                        TIFR1 = _BV(TOV1);
+                        Timer1_Overflow();
+                        now = TCNT1;
+                }
                 uint16_t limit = CRANK_LIMIT;
-                if (DWELL_T_VALID && !(TIFR1 & _BV(TOV1)) && now < DWELL_T_GUARD)
+                if (DWELL_T_VALID && now < DWELL_T_GUARD)
                 {
                         uint16_t period = now - DWELL_T;
                         if (period < CRANK_LIMIT)
@@ -350,6 +386,22 @@ static void Pcint0_Tail(uint8_t pins, uint8_t changed)
                 }
                 DWELL_T = now;
                 DWELL_T_VALID = 1;
+
+                // The engine was stopped: forget the order, blink and wait for
+                // CYP1. With one overflow the difference is still right if the
+                // timer has not reached LAST_T again.
+                uint16_t last = LAST_T;
+                uint8_t ovf = LAST_OVF;
+                if (NEXT_CYL != 0 && !DWELL_ACTIVE &&
+                    (ovf > 1 || (ovf == 1 && now >= last) || (uint16_t)(now - last) >= STALL_TICKS))
+                {
+                        NEXT_CYL = 0;
+                        OCR1A = now + LED_BLINK_TICKS;
+                        TIFR1 = _BV(OCF1A);
+                        TIMSK1 |= _BV(OCIE1A);
+                }
+                LAST_T = now;
+                LAST_OVF = 0;
 
                 uint8_t pos = NEXT_CYL;
                 if (pos != 0 && !DWELL_ACTIVE)
